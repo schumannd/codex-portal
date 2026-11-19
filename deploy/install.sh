@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run as root from the uploaded source directory on Debian/Ubuntu with Node 24 installed.
 set -euo pipefail
+source_dir=$(pwd -P)
 if [[ $EUID -ne 0 ]]; then echo 'Run as root' >&2; exit 1; fi
 if [[ ! -s /etc/codex-telegram.env ]]; then
   echo 'Restore /etc/codex-telegram.env securely first; refusing to install an incomplete stack.' >&2
@@ -25,6 +26,11 @@ if [[ ! -f /etc/codex-portal.env ]]; then
   (umask 077; printf 'ORIGIN=https://app.schumann.com.de\n' > /etc/codex-portal.env)
 fi
 install -m 644 deploy/codex-portal.service /etc/systemd/system/codex-portal.service
+# Install the reboot-capable entry point from the uploaded source, outside the
+# application checkout that Codex can edit.
+install -d -o root -g root -m 755 /usr/local/lib/codex-telegram
+install -o root -g root -m 644 "$source_dir"/src/*.mjs /usr/local/lib/codex-telegram/
+install -o root -g root -m 755 "$source_dir"/deploy/restart-host.sh /usr/local/lib/codex-telegram/
 install -m 644 deploy/codex-telegram.service /etc/systemd/system/codex-telegram.service
 install -m 755 deploy/start-services.sh /usr/local/sbin/codex-start-services
 # Preserve existing Caddy sites. Add an import rather than replacing the main config.

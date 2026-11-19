@@ -5,21 +5,23 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../src/store.mjs';
 import {authorizedMessage,openTelegramStore,rotationDue} from '../src/telegram-store.mjs';
-import {chunks,mergeMemory} from '../src/telegram.mjs';
-const users=new Map([[1,'tg-david'],[2,'tg-saf']]);
+import {chunks,mergeMemory,telegramUsers,mayRestart} from '../src/telegram.mjs';
+const users=new Map([[1,'tg-david'],[2,'tg-saf'],[3,'tg-dad']]);
 const update=(id,user=1,type='private')=>({update_id:id,message:{from:{id:user},chat:{id:user,type},text:'hello'}});
-test('Telegram permits only the two approved users in private chats',()=>{
+test('Telegram permits only approved users in private chats',()=>{
  assert.ok(authorizedMessage(update(1),users));
- assert.equal(authorizedMessage(update(2,3),users),null);
+ assert.ok(authorizedMessage(update(2,3),users));
+ assert.equal(authorizedMessage(update(2,4),users),null);
  assert.equal(authorizedMessage(update(3,1,'group'),users),null);
  const spoof=update(4);spoof.message.chat.id=2;assert.equal(authorizedMessage(spoof,users),null);
 });
 test('durable inbox deduplicates updates, resumes work, and separates sessions and memory',()=>{
  const dir=mkdtempSync(join(tmpdir(),'telegram-test-'));let s=openStore(dir);
  try {
- let tg=openTelegramStore(s,users);tg.ingest([update(10),update(11,2),update(12,3)]);tg.ingest([update(10)]);
- assert.equal(tg.pending().length,2);assert.equal(tg.offset(),13);
+ let tg=openTelegramStore(s,users);tg.ingest([update(10),update(11,2),update(12,3),update(13,4)]);tg.ingest([update(10)]);
+ assert.equal(tg.pending().length,3);assert.equal(tg.offset(),14);
  const a=tg.sessionFor(1),b=tg.sessionFor(2);assert.notEqual(a.account,b.account);assert.notEqual(a.session,b.session);
+ const dad=tg.sessionFor(3);assert.notEqual(dad.account,b.account);assert.notEqual(dad.session,b.session);
  s.run("UPDATE telegram_inbox SET status='running' WHERE id=10");s.db.close();s=openStore(dir);tg=openTelegramStore(s,users);
  assert.equal(tg.pending().find(j=>j.id===10).status,'pending');
  tg.commitMemory(1,'David fact\n');assert.equal(tg.state(2).memory,'');assert.equal(readFileSync(tg.exportMemory(1),'utf8'),'David fact\n');
@@ -35,3 +37,15 @@ test('memory appends until exceeding 2000 lines, then requires a summary of at m
  await assert.rejects(mergeMemory('fact\n'.repeat(2000),'new',async()=>('too long\n'.repeat(101))),/1–100/);
 });
 test('Telegram reply chunks retain Unicode characters',()=>{const text='a😀'.repeat(3000);const parts=chunks(text);assert.equal(parts.join(''),text);assert.ok(parts.every(p=>p.length<=3500&&!/[\uD800-\uDBFF]$/.test(p)));});
+
+test('only the configured David ID can request a host reboot',()=>{
+ const env={TELEGRAM_DAVID_ID:'1',TELEGRAM_SAF_ID:'2',TELEGRAM_DAD_ID:'3'};
+ const accounts=telegramUsers(env);
+ assert.deepEqual([...accounts.values()].map(account=>account.role),['admin','regular','regular']);
+ assert.equal(telegramUsers({...env,TELEGRAM_DAD_ID:undefined}).size,2);
+ assert.throws(()=>telegramUsers({...env,TELEGRAM_DAD_ID:'1'}),/distinct/);
+ assert.equal(mayRestart(accounts,1,'/restart',true),true);
+ for(const user of [2,3,4])assert.equal(mayRestart(accounts,user,'/restart',true),false);
+ assert.equal(mayRestart(accounts,1,'/restart',false),false);
+ assert.equal(mayRestart(accounts,1,'/restart extra',true),false);
+});
