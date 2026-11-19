@@ -9,6 +9,7 @@ if [[ ! -s /etc/codex-telegram.env ]]; then
 fi
 node -e 'if(Number(process.versions.node.split(".")[0])<24)process.exit(1)'
 command -v caddy >/dev/null || { echo 'Install Caddy from its official Debian repository first' >&2; exit 1; }
+command -v bwrap >/dev/null || { echo "Install bubblewrap before installing the portal." >&2; exit 1; }
 id codexportal >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/codex-portal --shell /bin/bash codexportal
 install -d -m 755 /opt/codex-portal
 # Do not upload local runtime data or secrets.

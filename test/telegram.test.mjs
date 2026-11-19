@@ -49,3 +49,27 @@ test('only the configured David ID can request a host reboot',()=>{
  assert.equal(mayRestart(accounts,1,'/restart',false),false);
  assert.equal(mayRestart(accounts,1,'/restart extra',true),false);
 });
+
+test('isolation retires legacy Telegram context once without changing David’s chat',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'telegram-isolation-'));
+ const store=openStore(dir);
+ try {
+  const tg=openTelegramStore(store,users);
+  tg.commitMemory(1,'admin memory');
+  tg.commitMemory(2,'legacy memory');
+  const old=tg.sessionFor(2);
+  tg.ingest([update(10,2),update(11,2)]);
+  store.run("UPDATE telegram_inbox SET status='ready',reply='legacy reply' WHERE user=2");
+  store.run('UPDATE telegram_inbox SET sent=1 WHERE id=11');
+  tg.isolateMemory(2,5);
+  assert.equal(tg.state(2).memory,'');
+  assert.equal(tg.state(2).session,null);
+  assert.equal(store.get('SELECT closed FROM sessions WHERE id=?',old.session).closed,1);
+  assert.equal(store.get('SELECT value FROM telegram_settings WHERE key=?','isolated-memory:5:2').value,'legacy memory');
+  assert.deepEqual(tg.pending().map(({id,status,reply})=>({id,status,reply})),[{id:10,status:'pending',reply:null}]);
+  assert.equal(tg.state(1).memory,'admin memory');
+  tg.commitMemory(2,'isolated memory');
+  tg.isolateMemory(2,5);
+  assert.equal(tg.state(2).memory,'isolated memory');
+ }finally{store.db.close();rmSync(dir,{recursive:true,force:true});}
+});

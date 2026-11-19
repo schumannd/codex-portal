@@ -3,7 +3,8 @@ import { createInterface } from 'node:readline';
 export class CodexSession {
   constructor(cwd, onEvent, command = process.env.CODEX_BIN || 'codex', options = {}) {
     this.options = options; this.pending = new Map(); this.seq = 0; this.onEvent = onEvent;
-    this.proc = spawn(command, ['app-server'], { cwd, stdio: ['pipe', 'pipe', 'pipe'], env:Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('TELEGRAM_')&&!['GH_TOKEN','GITHUB_TOKEN'].includes(key))) });
+    const launch = options.launch?.(command, cwd) || {command, args: ['app-server']};
+    this.proc = spawn(launch.command, launch.args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env:Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('TELEGRAM_')&&!['GH_TOKEN','GITHUB_TOKEN'].includes(key))) });
     this.proc.on('error', e => this.fail(e));
     this.proc.on('exit', () => this.fail(new Error('Codex process exited')));
     this.proc.stderr.on('data', () => {});
@@ -34,7 +35,7 @@ export class CodexSession {
   fail(error) { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error); } this.pending.clear(); this.onEvent({ method: 'portal/disconnected', params: { message: error.message } }); }
   async start(cwd, threadId) {
     await this.ready;
-    const params = { cwd, approvalPolicy: 'never', sandbox: this.options.sandbox || 'workspace-write', ...(this.options.developerInstructions?{developerInstructions:this.options.developerInstructions}:{}), ...(this.options.config?{config:this.options.config}:{}) };
+    const params = { cwd: this.options.cwd || cwd, approvalPolicy: 'never', sandbox: this.options.sandbox || 'workspace-write', ...(this.options.developerInstructions?{developerInstructions:this.options.developerInstructions}:{}), ...(this.options.config?{config:this.options.config}:{}) };
     if(!threadId && this.options.dynamicTools?.length)params.dynamicTools=this.options.dynamicTools;
     const r = await this.rpc(threadId ? 'thread/resume' : 'thread/start', threadId ? { ...params, threadId, excludeTurns: true } : params);
     this.threadId = r.thread.id; return this.threadId;

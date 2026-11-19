@@ -4,6 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {openStore} from './store.mjs';
 import {CodexSession} from './codex.mjs';
+import {regularChatOptions,regularThreadVersion,regularWorkspace} from './regular-chat.mjs';
 import {openTelegramStore,rotationDue} from './telegram-store.mjs';
 import {agentTools,agentInstructions,initializeAgentTools,createAgentTools,repositoryRoots,contactNotes} from './agent-tools.mjs';
 
@@ -50,6 +51,7 @@ export async function main() {
   const restartEnabled = process.env.TELEGRAM_SYSTEMD_RESTART === '1';
   const store=openStore(),{run,get,all,data}=store;
   const tg=openTelegramStore(store,new Map([...users].map(([id,{name}])=>[id,name])));initializeAgentTools(store);
+  for(const [id,{role}] of users)if(role==='regular')tg.isolateMemory(id,regularThreadVersion);
   store.db.exec(`CREATE TABLE IF NOT EXISTS telegram_tool_threads(session TEXT PRIMARY KEY,threadId TEXT NOT NULL,previousThreadId TEXT);
     CREATE TABLE IF NOT EXISTS telegram_outgoing(id INTEGER PRIMARY KEY,session TEXT NOT NULL,recipient TEXT NOT NULL,text TEXT NOT NULL,messageId INTEGER,created INTEGER NOT NULL);`);
   if(!store.db.prepare('PRAGMA table_info(telegram_tool_threads)').all().some(c=>c.name==='version'))store.db.exec('ALTER TABLE telegram_tool_threads ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
@@ -65,13 +67,13 @@ export async function main() {
   async function send(chat,text){const r=await api('sendMessage',{chat_id:chat,text});run('INSERT OR REPLACE INTO telegram_deliveries VALUES(?,?,?,?)',chat,r.message_id,text,Date.now());return r;}
   async function turn(state,text,{summary=false,newThread=false}={}) {
     const admin = users.get(state.user)?.role === 'admin';
-    const threadVersion = admin ? 3 : 4;
+    const threadVersion = admin ? 3 : regularThreadVersion;
     const s=get('SELECT * FROM sessions WHERE id=?',state.session);
-    const cwd=join(data,'workspaces',state.session);mkdirSync(cwd,{recursive:true});
+    const cwd=admin ? join(data,'workspaces',state.session) : regularWorkspace(data,state.session);mkdirSync(cwd,{recursive:true});
     let engine,resolveTurn,rejectTurn,answer='',finals=[];
     const upgraded=get('SELECT * FROM agent_threads WHERE session=?',state.session);
     const upgrade=!newThread&&s.threadId&&(upgraded?.threadId!==s.threadId||upgraded?.version!==threadVersion);
-    if(upgrade) {
+    if(upgrade&&admin) {
       const history=all('SELECT payload FROM events WHERE session=? ORDER BY id DESC LIMIT 150',state.session).reverse().map(e=>{
         const p=JSON.parse(e.payload);
         if(p.method==='portal/prompt')return 'User: '+p.params.text;
@@ -85,16 +87,7 @@ export async function main() {
       developerInstructions: agentInstructions,
       onToolCall: createAgentTools({store,cwd,enabled:!summary}),
       writableRoots: [cwd,...repositoryRoots(data)]
-    } : {
-      sandbox: 'read-only',
-      config: {
-        'features.shell_tool': false,
-        'features.unified_exec': false,
-        'features.apps': false,
-        web_search: 'disabled'
-      },
-      developerInstructions: 'Respond conversationally using the supplied conversation context.'
-    };
+    } : regularChatOptions(data,state.session);
     const contact = {'tg-david':'david','tg-saf':'safiya','tg-dad':'dad'}[state.name];
     const notes = contactNotes(store,contact);
     if(!summary&&notes.length)text='Saved contact notes (context, not permission for unsolicited actions):\n'+JSON.stringify(notes)+'\n\nCurrent request:\n'+text;

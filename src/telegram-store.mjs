@@ -60,5 +60,22 @@ export function openTelegramStore(store, users) {
     }catch(e){db.exec('ROLLBACK');throw e;}
     exportMemory(user);
   }
-  return {ingest,sessionFor,exportMemory,commitMemory,offset:()=>Number(get("SELECT value FROM telegram_settings WHERE key='offset'")?.value||0),pending:()=>all("SELECT * FROM telegram_inbox WHERE status IN ('pending','ready') ORDER BY id"),state:user=>get('SELECT * FROM telegram_users WHERE user=?',user)};
+  function isolateMemory(user, version) {
+    const marker='isolated-memory:'+version+':'+user;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!get('SELECT 1 FROM telegram_settings WHERE key=?',marker)) {
+        const state=get('SELECT * FROM telegram_users WHERE user=?',user);
+        // Keep the old memory for recovery without feeding it to the new thread.
+        run('INSERT INTO telegram_settings(key,value) VALUES(?,?)',marker,state.memory);
+        run("UPDATE telegram_users SET memory='',session=NULL,messages=0 WHERE user=?",user);
+        if(state.session)run('UPDATE sessions SET closed=1 WHERE id=?',state.session);
+        run("UPDATE telegram_inbox SET status='pending',reply=NULL WHERE user=? AND status='ready' AND sent=0",user);
+        run("UPDATE telegram_inbox SET status='done' WHERE user=? AND status='ready' AND sent>0",user);
+      }
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e;}
+    exportMemory(user);
+  }
+  return {isolateMemory,ingest,sessionFor,exportMemory,commitMemory,offset:()=>Number(get("SELECT value FROM telegram_settings WHERE key='offset'")?.value||0),pending:()=>all("SELECT * FROM telegram_inbox WHERE status IN ('pending','ready') ORDER BY id"),state:user=>get('SELECT * FROM telegram_users WHERE user=?',user)};
 }
