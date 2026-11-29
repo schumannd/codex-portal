@@ -13,7 +13,9 @@ EnvironmentFile=/etc/codex-telegram.env
 EnvironmentFile=-/etc/codex-github.env
 Environment=HOME=/var/lib/codex-portal
 Environment=DATA_DIR=/var/lib/codex-portal/data
-ExecStart=/usr/bin/node /opt/codex-portal/src/telegram.mjs
+Environment=TELEGRAM_SYSTEMD_RESTART=1
+ExecStart=/usr/bin/node /usr/local/lib/codex-telegram/telegram.mjs
+ExecStopPost=+/usr/local/lib/codex-telegram/restart-host.sh
 Restart=always
 RestartSec=10
 UMask=0077

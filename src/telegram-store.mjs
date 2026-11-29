@@ -16,7 +16,7 @@ export function openTelegramStore(store, users) {
     CREATE TABLE IF NOT EXISTS telegram_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   for(const name of ['receivedAt','messageId','replyToMessageId'])if(!db.prepare('PRAGMA table_info(telegram_inbox)').all().some(c=>c.name===name))db.exec(`ALTER TABLE telegram_inbox ADD COLUMN ${name} INTEGER`);
   for(const [id,name] of users) {
-    const accountName=name==='tg-david'?'owner':'telegram-saf';
+    const accountName=name==='tg-david'?'owner':name.replace(/^tg-/,'telegram-');
     const account=get('SELECT id FROM accounts WHERE name=?',accountName)?.id || store.createAccount(accountName);
     run('INSERT OR IGNORE INTO telegram_users(user,name,account) VALUES(?,?,?)',id,name,account);
   }

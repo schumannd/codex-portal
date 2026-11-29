@@ -34,7 +34,7 @@ export class CodexSession {
   fail(error) { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error); } this.pending.clear(); this.onEvent({ method: 'portal/disconnected', params: { message: error.message } }); }
   async start(cwd, threadId) {
     await this.ready;
-    const params = { cwd, approvalPolicy: 'never', sandbox: 'workspace-write', ...(this.options.developerInstructions?{developerInstructions:this.options.developerInstructions}:{}) };
+    const params = { cwd, approvalPolicy: 'never', sandbox: this.options.sandbox || 'workspace-write', ...(this.options.developerInstructions?{developerInstructions:this.options.developerInstructions}:{}), ...(this.options.config?{config:this.options.config}:{}) };
     if(!threadId && this.options.dynamicTools?.length)params.dynamicTools=this.options.dynamicTools;
     const r = await this.rpc(threadId ? 'thread/resume' : 'thread/start', threadId ? { ...params, threadId, excludeTurns: true } : params);
     this.threadId = r.thread.id; return this.threadId;
