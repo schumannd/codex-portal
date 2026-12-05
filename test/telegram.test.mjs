@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../src/store.mjs';
-import {authorizedMessage,openTelegramStore,rotationDue} from '../src/telegram-store.mjs';
+import {authorizedMessage,openTelegramStore,rotationDue,continuesSession} from '../src/telegram-store.mjs';
 import {chunks,mergeMemory} from '../src/telegram.mjs';
 const users=new Map([[1,'tg-david'],[2,'tg-saf']]);
 const update=(id,user=1,type='private')=>({update_id:id,message:{from:{id:user},chat:{id:user,type},text:'hello'}});
@@ -44,4 +44,15 @@ test('voice and audio metadata survive ingestion and restart with captions',()=>
  tg.ingest([voice,audio,voice]);s.db.close();s=openStore(dir);tg=openTelegramStore(s,users);
  const jobs=tg.pending();assert.equal(jobs.length,2);assert.equal(JSON.parse(jobs[0].audio).file_id,'voice');assert.equal(jobs[1].text,'Listen');assert.equal(JSON.parse(jobs[1].audio).file_id,'audio');
  }finally{s.db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('only a message starting with cont continues the previous session',()=>{
+ for(const text of ['cont','CONT please','Continue with the ticket','  cont: more'])assert.equal(continuesSession(text),true,text);
+ for(const text of ['Create a ticket','please cont','/new','','[Non-text message]'])assert.equal(continuesSession(text),false,text);
+ const dir=mkdtempSync(join(tmpdir(),'fresh-session-')),store=openStore(dir),tg=openTelegramStore(store,new Map([[1,'tg-david']]));
+ const first=tg.sessionFor(1),again=tg.sessionFor(1),fresh=tg.freshSession(1);
+ assert.equal(again.session,first.session);
+ assert.notEqual(fresh.session,first.session);
+ assert.equal(tg.sessionFor(1).session,fresh.session);
+ assert.equal(store.get('SELECT closed FROM sessions WHERE id=?',first.session).closed,0);
 });

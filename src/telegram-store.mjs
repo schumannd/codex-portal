@@ -9,6 +9,11 @@ export function authorizedMessage(update, users) {
   const m=update.message;
   return privateMessage(m) && users.has(m.from.id) ? m : null;
 }
+// A message that starts with "cont" (any case) continues the previous session; every other message starts a new one.
+// Long sessions resend their whole context on every tool call, which used a fifth of a five-hour window in ten minutes.
+export function continuesSession(text) {
+  return /^\s*cont/i.test(text || '');
+}
 export function rotationDue(state, now, idleMs, minMessages) {
   return !!state?.session && idleMs>0 && minMessages>0 && state.messages>=minMessages && now-state.lastMessage>=idleMs;
 }
@@ -105,6 +110,13 @@ export function openTelegramStore(store, users, secret = randomUUID()) {
     const current = state(user,project);
     if (!current) throw Error('Unknown Telegram user');
     if (current.session && !get('SELECT closed FROM sessions WHERE id=?',current.session)?.closed) return current;
+    return freshSession(user,project);
+  }
+  // Always a new session (new workspace, new agent thread). The saved memory is passed to it as context; the old
+  // session stays open so a following "cont" message can pick it up again.
+  function freshSession(user, project) {
+    const current = state(user,project);
+    if (!current) throw Error('Unknown Telegram user');
     const id = randomUUID();
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -137,7 +149,7 @@ export function openTelegramStore(store, users, secret = randomUUID()) {
     return access.canChat(job.user) && get('SELECT status FROM telegram_inbox WHERE id=?',job.id)?.status !== 'abandoned';
   }
   return {
-    access,projects,ingest,sessionFor,exportMemory,commitMemory,memoryDirectory,state,jobActive,
+    access,projects,ingest,sessionFor,freshSession,exportMemory,commitMemory,memoryDirectory,state,jobActive,
     recordMessage: s => updateState(s,'messages=messages+1,lastMessage=?',Date.now()),
     activeUsers: () => all('SELECT user FROM telegram_access WHERE revoked IS NULL').map(row=>row.user),
     offset: () => Number(get("SELECT value FROM telegram_settings WHERE key='offset'")?.value || 0),

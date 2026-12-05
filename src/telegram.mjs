@@ -10,7 +10,7 @@ import {deliverArtifact} from './message-artifacts.mjs';
 import {telegramProgress} from './telegram-progress.mjs';
 import {telegramCommand,replyRoute,projectCommand} from './telegram-commands.mjs';
 import {CodexSession,telegramReasoningEffort} from './codex.mjs';
-import {openTelegramStore,rotationDue,nextTelegramBatch} from './telegram-store.mjs';
+import {openTelegramStore,rotationDue,nextTelegramBatch,continuesSession} from './telegram-store.mjs';
 import {agentTools,agentInstructions,conversationInstructions,initializeAgentTools,createAgentTools,repositoryRoots,contactNotes} from './agent-tools.mjs';
 
 export function chunks(text,size=3500) {
@@ -146,9 +146,10 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
     });
     try {
       const before=tg.state(job.user,project?.id);
-      if(!project && !job.sessionId && rotationDue(before,Date.now(),idleMs,minMessages))await rotate(job.user);
       if(!tg.jobActive(job)) return {text:'Access revoked.'};
-      state=job.sessionId?{...before,session:job.sessionId}:tg.sessionFor(job.user,project?.id);
+      // A retried job keeps its session; otherwise only "cont..." continues the last one and anything else starts fresh.
+      state=job.sessionId?{...before,session:job.sessionId}
+        :continuesSession(jobs[0].text)?tg.sessionFor(job.user,project?.id):tg.freshSession(job.user,project?.id);
       tg.exportMemory(job.user,project?.id);
       for(const member of jobs)run("UPDATE telegram_inbox SET sessionId=? WHERE id=?",state.session,member.id);
       const notes=state.name.startsWith('tg-member-')?[]:contactNotes(store,state.name==='tg-david'?'david':'safiya');
@@ -183,8 +184,7 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
           (admin?'\n/invite NAME adds a member. /members lists member and invite IDs. /revoke removes access.':'')};
       } else if(command==='/status') {
         const state=tg.state(job.user,project?.id);
-        const rotation=project?'off for named projects':idleMs>0&&minMessages>0
-          ? `${idleMs/60000} idle minutes AND ${minMessages} messages` : 'awaiting configuration';
+        const rotation='every message starts a new session; start a message with "cont" to continue the previous one';
         result={text:`Session: ${project?.title || state.name}\nMessages: ${state.messages}\nAutomatic rotation: ${rotation}\nMemory lines: ${state.memory.trim()?state.memory.trimEnd().split('\n').length:0}`};
       } else if(command==='/new') {
         if(job.topic && !project) result={text:'Link this topic first with /project NAME.'};
