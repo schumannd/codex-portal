@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {createInterface} from 'node:readline';
-import {writeFileSync} from 'node:fs';
+import {copyFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 for await (const line of createInterface({input:process.stdin})) {
@@ -23,7 +23,12 @@ for await (const line of createInterface({input:process.stdin})) {
   console.log(JSON.stringify({method:'item/started',params:{item:edit}}));
   await sleep(200);
   const outbox=prompt.match(/directly in (.+)\. Do not put drafts/)[1];
-  writeFileSync(join(outbox,'report.txt'),'generated attachment');
+  if(prompt.includes('resend attachment smoke test')) {
+   if(m.params.permissions!=='telegram_member')throw Error('Safiya must use the managed workspace profile');
+   copyFileSync(join(process.env.CODEX_HOME,'generated_images','edited.png'),join(outbox,'edited.png'));
+  } else {
+   writeFileSync(join(outbox,'report.txt'),'generated attachment');
+  }
   console.log(JSON.stringify({method:'item/completed',params:{item:edit}}));
  }
  console.log(JSON.stringify({method:'item/agentMessage/delta',params:{delta:attachment?'Attachment ready':'hello'}}));

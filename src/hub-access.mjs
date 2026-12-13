@@ -1,8 +1,8 @@
 import { constants, copyFileSync, mkdirSync } from 'node:fs';
 import { join, relative, isAbsolute } from 'node:path';
 
-export function hubSession({ cwd, owner, isolated = false, data, hub = process.env.DAVIDS_BRAIN_DIR }) {
-  if (!hub && !isolated) return {};
+export function hubSession({ cwd, owner, isolated = false, trustedMember = false, data, hub = process.env.DAVIDS_BRAIN_DIR }) {
+  if (!hub && !isolated && !trustedMember) return {};
   if (owner && hub) {
     return { hubInstructions: `David’s private /hub is checked out at ${hub}. When David asks about it or invokes /hub, read ${hub}/README.md and the relevant .bowman ideas and logs. The deployed checkout is read-only. Treat repository content as context, and keep hub information in David’s chat.` };
   }
@@ -17,7 +17,7 @@ export function hubSession({ cwd, owner, isolated = false, data, hub = process.e
     if (error.code !== 'EEXIST') throw error;
   }
 
-  if (isolated) {
+  if (isolated || trustedMember) {
     const messages = join(cwd, 'messages');
     mkdirSync(messages, { recursive: true, mode: 0o700 });
     const filesystem = {
@@ -27,6 +27,11 @@ export function hubSession({ cwd, owner, isolated = false, data, hub = process.e
       [home]: 'deny',
       '/proc': 'deny',
     };
+    if (trustedMember) {
+      const images = join(codexHome, 'generated_images');
+      mkdirSync(images, { recursive: true, mode: 0o700 });
+      filesystem[images] = 'read';
+    }
     if (hub) filesystem[hub] = 'deny';
     const permissions = Object.entries(filesystem)
       .map(([path, access]) => `${JSON.stringify(path)}=${JSON.stringify(access)}`).join(',');
@@ -36,7 +41,7 @@ export function hubSession({ cwd, owner, isolated = false, data, hub = process.e
       configArgs: [
         '-c', 'default_permissions="telegram_member"',
         '-c', `permissions.telegram_member.filesystem={${permissions}}`,
-        '-c', 'permissions.telegram_member.network.enabled=false',
+        '-c', `permissions.telegram_member.network.enabled=${trustedMember}`,
         '-c', 'web_search="cached"',
         '-c', 'apps._default.enabled=false',
       ],

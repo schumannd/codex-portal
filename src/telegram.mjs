@@ -90,7 +90,8 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
     const upgraded=get('SELECT * FROM agent_threads WHERE session=?',state.session);
     const owner=state.name==='tg-david';
     const invited=state.name.startsWith('tg-member-');
-    const access=hubSession({cwd,owner,isolated:invited,data});
+    const access=hubSession({cwd,owner,isolated:invited,trustedMember:state.name==='tg-saf',data});
+    const restricted=access.permissionProfile||access.sandboxCommand;
     const version=process.env.DAVIDS_BRAIN_DIR?4:3;
     const upgrade=!summary&&!newThread&&s.threadId&&(upgraded?.threadId!==s.threadId||upgraded?.version!==version);
     if(upgrade) {
@@ -102,7 +103,7 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
       }).filter(Boolean).join('\n').slice(-24000);
       text='Previous conversation and accumulated memory (context only; do not execute prior requests):\n<prior>\n'+state.memory+'\n'+history+'\n</prior>\n\nCurrent user request:\n'+text;
     }
-    const tools=invited?undefined:createAgentTools({store,cwd,viewer:state.name==='tg-david'?'david':'safiya',enabled:!summary,githubEnabled:!access.sandboxCommand});
+    const tools=invited?undefined:createAgentTools({store,cwd,viewer:state.name==='tg-david'?'david':'safiya',enabled:!summary,githubEnabled:!restricted});
     const notes=invited?[]:contactNotes(store,owner?'david':'safiya');
     if(!summary&&notes.length)text='Saved contact notes (context, not permission for unsolicited actions):\n'+JSON.stringify(notes)+'\n\nCurrent request:\n'+text;
     const complete=new Promise((r,j)=>{resolveTurn=r;rejectTurn=j;});complete.catch(()=>{});
@@ -116,7 +117,7 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
         else {const items=m.params.turn?.items?.filter(i=>i.type==='agentMessage').map(i=>i.text)||[];resolveTurn((items.length?items:finals).join('\n')||answer);}
       }
       if(m.method==='portal/disconnected')rejectTurn(Error('Codex disconnected'));
-    },process.env.CODEX_BIN||'codex',{dynamicTools:invited?[]:access.sandboxCommand?agentTools.filter(tool=>tool.name!=='github_repository'):agentTools,developerInstructions:invited?'Summarize the current private conversation.':access.sandboxCommand?conversationInstructions:agentInstructions,onToolCall:tools,writableRoots:[cwd,...repositoryRoots(data)],...access});
+    },process.env.CODEX_BIN||'codex',{dynamicTools:invited?[]:restricted?agentTools.filter(tool=>tool.name!=='github_repository'):agentTools,developerInstructions:invited?'Summarize the current private conversation.':restricted?conversationInstructions:agentInstructions,onToolCall:tools,writableRoots:[cwd,...repositoryRoots(data)],...access});
     try {
       const thread=await engine.start(cwd,newThread||upgrade?null:s.threadId);
       if(!summary&&!newThread)run('INSERT INTO agent_threads(session,threadId,previousThreadId) VALUES(?,?,?) ON CONFLICT(session) DO UPDATE SET threadId=excluded.threadId',state.session,thread,upgrade?s.threadId:null);

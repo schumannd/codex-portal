@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {once} from 'node:events';
@@ -44,7 +44,17 @@ test('complete Telegram bot -> local LLM API -> archived media -> session -> Tel
  const dir=mkdtempSync(join(tmpdir(),'telegram-roundtrip-'));let portal,bot;
  try {
  const socketPath=join(dir,'roundtrip.sock');
- const env={...process.env,PORT:'0',DATA_DIR:dir,LLM_API_SOCKET:socketPath,CODEX_BIN:resolve('test/fake-codex.mjs'),TELEGRAM_TOKEN:'fake-token',TELEGRAM_DAVID_ID:'1',TELEGRAM_SAF_ID:'2',TELEGRAM_IDLE_MINUTES:'0',TELEGRAM_MIN_MESSAGES:'0'};
+ const codexHome=join(dir,'codex-home');
+ mkdirSync(codexHome);
+ writeFileSync(join(codexHome,'auth.json'),'{}');
+ const setup=openStore(dir);
+ const tg=openTelegramStore(setup,new Map([[1,'tg-david'],[2,'tg-saf']]));
+ const safiya=tg.sessionFor(2);
+ setup.db.close();
+ const generated=join(dir,'workspaces',safiya.session,'.codex-home','.codex','generated_images');
+ mkdirSync(generated,{recursive:true});
+ writeFileSync(join(generated,'edited.png'),'previously generated image');
+ const env={...process.env,PORT:'0',DATA_DIR:dir,LLM_API_SOCKET:socketPath,CODEX_HOME:codexHome,DAVIDS_BRAIN_DIR:join(dir,'private-hub'),CODEX_BIN:resolve('test/fake-codex.mjs'),TELEGRAM_TOKEN:'fake-token',TELEGRAM_DAVID_ID:'1',TELEGRAM_SAF_ID:'2',TELEGRAM_IDLE_MINUTES:'0',TELEGRAM_MIN_MESSAGES:'0'};
  portal=spawn(process.execPath,['src/server.mjs'],{env,stdio:['ignore','pipe','pipe']});let logs='';portal.stdout.on('data',data=>{logs+=data;});portal.stderr.on('data',()=>{});
  for(let i=0;i<100&&!logs.includes('listening');i++)await new Promise(r=>setTimeout(r,20));assert.ok(logs.includes('listening'));
  bot=spawn(process.execPath,['test/fake-telegram.mjs'],{env,stdio:['ignore','ignore','pipe']});let errors='';bot.stderr.on('data',data=>{errors+=data;});
@@ -60,13 +70,16 @@ test('complete Telegram bot -> local LLM API -> archived media -> session -> Tel
  const statusID=101+replies.indexOf(progress[0]);
  const updates=edited.filter(edit=>edit.message_id===statusID);
  assert.deepEqual(updates.map(edit=>edit.text),['Editing files','Attachment ready']);
- assert.deepEqual(documents,[{name:'report.txt',bytes:'generated attachment',chat:'1',reply:{message_id:12,allow_sending_without_reply:true}}]);
+ assert.deepEqual(documents,[
+  {name:'report.txt',bytes:'generated attachment',chat:'1',reply:{message_id:12,allow_sending_without_reply:true}},
+  {name:'edited.png',bytes:'previously generated image',chat:'2',reply:{message_id:13,allow_sending_without_reply:true}}
+ ]);
  const store=openStore(dir);
  try {
- const rows=store.all('SELECT * FROM message_requests ORDER BY requestId');assert.equal(rows.length,11);assert.equal(rows.filter(r=>r.response==='hello').length,10);
+ const rows=store.all('SELECT * FROM message_requests ORDER BY requestId');assert.equal(rows.length,12);assert.equal(rows.filter(r=>r.response==='hello').length,10);
  const voice=rows.find(r=>r.requestId==='telegram-1');assert.equal(JSON.parse(readFileSync(join(voice.folder,'metadata.json'))).files[0].type,'voice');
  const album=rows.find(r=>r.requestId==='telegram-9');const meta=JSON.parse(readFileSync(join(album.folder,'metadata.json')));assert.equal(meta.files.length,2);assert.equal(meta.telegram.updates.length,2);assert.equal(meta.text,'Compare these');
- assert.equal(store.get("SELECT count(*) AS n FROM telegram_inbox WHERE status='done'").n,12);
+ assert.equal(store.get("SELECT count(*) AS n FROM telegram_inbox WHERE status='done'").n,13);
  const reply=rows.find(r=>r.requestId==='telegram-11');const quoted=JSON.parse(readFileSync(join(reply.folder,'metadata.json')));assert.equal(quoted.files[0].telegram.replyToMessageId,1);assert.equal(quoted.telegram.repliedTo[0].messageId,1);
  assert.equal(store.get('SELECT text FROM telegram_inbox WHERE id=5').text,'/new'); // caption is user content, never a bot command
  }finally{store.db.close();}

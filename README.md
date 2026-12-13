@@ -59,7 +59,7 @@ Documentation: https://learn.chatgpt.com/docs/app-server and https://simplewebau
 
 ## PyDavid Telegram bot
 
-The existing PyDavid identity (`@lunacy_berlin_bot`) runs as the persistent `codex-telegram` systemd service using long polling. The obsolete PythonAnywhere webhook was removed without dropping queued messages. Access is limited to configured and invited users in private chats. The bot sends replies through the server's existing Codex authentication. Text, photos, voice notes, audio, video, and files are forwarded to the local Codex message API.
+The existing PyDavid identity (`@lunacy_berlin_bot`) runs as the persistent `codex-telegram` systemd service using long polling. The obsolete PythonAnywhere webhook was removed without dropping queued messages. Access is limited to configured and invited users in private chats. The bot sends replies through the server's existing Codex authentication. Text, photos, voice notes, audio, video, video notes, animations, stickers, documents, and media albums are routed to the local LLM API. The bot downloads the original media and posts JSON with the message, complete Telegram update metadata, and base64 attachments to the portal's private Unix socket. The API archives it before invoking the session and returns the final session response for the bot to deliver. The existing backend is Codex app-server; no Claude backend is installed or selected. No separate transcription API key is required.
 
 Credentials and approved user IDs live only in root-readable `/etc/codex-telegram.env`, outside this repository. Configuration keys: `TELEGRAM_TOKEN`, `TELEGRAM_DAVID_ID`, `TELEGRAM_SAF_ID`, `TELEGRAM_IDLE_MINUTES`, and `TELEGRAM_MIN_MESSAGES`. Automatic rotation requires BOTH a positive idle threshold and a positive minimum incoming message count; both are currently zero pending the owner's requested trigger conditions. `/new` manually summarizes and rotates; `/status` reports state.
 
@@ -95,3 +95,37 @@ Both entry points now expose the same tool catalog through `src/agent-tools.mjs`
 David can query both approved contacts’ incoming bot messages; Safiya can query her own. This is access to messages received by PyDavid, not a Telegram personal-inbox client. New messages retain Telegram IDs, reply-to IDs, and timestamps. Earlier records retain their text and update IDs but may lack this metadata. New bot deliveries are recorded with Telegram message IDs so they can be edited on request; old cross-chat deliveries can also be edited if their IDs were recorded by the earlier outgoing audit. Explicitly requested cross-chat instructions can be saved as contact notes and are loaded into the recipient’s next Telegram turn.
 
 Live shared-capability validation passed under matching systemd restrictions (including PrivateTmp): the LLM wrote and read a probe file in the live repository, the harness verified and removed it, incoming Safiya bot messages were retrieved through the tool, and the GitHub tool resolved the existing checkout. No Telegram messages were sent or edited during these read/write permission checks.
+
+
+## Local message and media API
+
+The portal also listens on `/var/lib/codex-portal/data/llm-api.sock` (override `LLM_API_SOCKET` in both services). This socket is mode 0600 inside the service user's private data directory. It is not a public HTTP endpoint and does not bypass the website's passkey authentication. Restart **both** `codex-portal` and `codex-telegram` after installing this change.
+
+`POST /messages` accepts JSON of the following form over the Unix socket:
+
+```json
+{
+  "session": "existing-session-id",
+  "requestId": "telegram-12345",
+  "source": "telegram",
+  "text": "User text or caption, or an empty string for media alone",
+  "metadata": {"updates": []},
+  "files": [{"name": "voice.ogg", "type": "voice", "mimeType": "audio/ogg", "base64": "..."}]
+}
+```
+
+The response is `{"response":"session's final answer","folder":"/absolute/archive/path"}`. Repeating a session/request ID reuses its archive and cached final response. To resume without reuploading, send only `session`, `requestId`, and `"resume":true`; 404 means the message has not been archived yet. Interrupted inference can be retried, while completed responses are reused. As with Telegram's existing delivery checkpoints, a crash after remote acceptance but before a checkpoint can repeat delivery or an interrupted turn.
+
+The API creates `workspaces/<session>/messages/<UTC timestamp>-<unique suffix>/`, containing the original files, `metadata.json`, and a matching `medadata.json` for the requested spelling. Metadata retains text/captions, all raw Telegram updates (sender, chat, message and update IDs, timestamps, reply/forward fields, album IDs, and media details), downloaded file information, MIME types, sizes, SHA-256 hashes, and absolute paths. Filenames are sanitized and prefixed to avoid traversal and collisions. Archives are private and remain in the session workspace for later reference.
+
+The session prompt explicitly wraps the user's message with the folder, metadata location, and each attachment's local path and type. Images and audio are also sent as app-server `localImage` and `localAudio` inputs. Video and other file formats remain available at the listed local paths for the session's tools. Media decoding/model capability is separate from transport: the real backend must support the supplied media inputs and have suitable tools for formats such as video. The wrapper requires the assistant to report processing failures accurately.
+
+The bot collects album updates for 1.5 seconds after the latest part and forwards them together. It handles media without captions and treats captions such as `/new` as message content. The hosted Telegram Bot API [limits file downloads to 20 MB](https://core.telegram.org/bots/api#getfile); the local endpoint accepts at most 20 files and 100 MB of decoded attachments per message. Oversized or failed downloads receive a clear retry message. API/session failures retain the inbox job for retry using the saved session and request ID.
+
+Tests cover private socket transport, original file bytes, metadata retention, safe filenames, session separation, albums, captionless voice, recovery without a new download, final-answer selection, and the full bot/API/app-server/reply flow with simulated Telegram and app-server endpoints. Live model inference and real Telegram delivery require host runtime validation.
+
+### Restart notification
+
+The Telegram bot sends David exactly `rebooted!` once when the bot process starts after validating its Telegram credentials and webhook configuration. It does not notify Safiya or send notices for individual model turns. Failed notifications retry while the bot continues processing messages, respecting Telegram's retry-after delay. The normal at-least-once delivery limitation also applies to this notice. Restart `codex-telegram` to load this change; restarting only `codex-portal` does not restart the Telegram bot.
+
+Reply context: when a message replies to another message in the same private chat, its text/caption and immediate attachments are included as quoted context. Reply media is downloaded and archived with `replyToMessageId`, deduplicated against direct attachments, and supplied as native media inputs when supported. External replies and nested reply history are not followed. Telegram `.oga` Ogg voice originals are preserved and an identical `.ogg` copy is supplied to Codex. Both services must restart to load these changes.
