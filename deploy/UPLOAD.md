@@ -11,7 +11,7 @@ scp -i ~/.ssh/id_rsa /tmp/codex-portal.tar.gz root@2.29.156.57:/tmp/codex-portal
 ssh -i ~/.ssh/id_rsa root@2.29.156.57
 ```
 
-Verify the SSH host fingerprint against the Hetzner console when connecting for the first time.
+Verify the SSH host fingerprint against the devServer (OVHcloud) console when connecting for the first time.
 
 On the server, install Node.js 24 LTS and Caddy using their official Debian/Ubuntu instructions, then:
 
