@@ -1,0 +1,125 @@
+import {randomInt} from 'node:crypto';
+import {setTimeout as sleep} from 'node:timers/promises';
+
+const steamId = /^\d{17}$/;
+const summaryLimit = 100;
+const readyMessage = 'Steam friend alerts are active for adam_der_profi.';
+
+export function openSteamMonitor({store, account, recipient, key, fetchSteam = fetch}) {
+  const {db, get, run, all} = store;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS steam_friend_state (
+      account TEXT NOT NULL, recipient INTEGER NOT NULL, statuses TEXT NOT NULL,
+      PRIMARY KEY (account, recipient)
+    );
+    CREATE TABLE IF NOT EXISTS steam_friend_alerts (
+      id INTEGER PRIMARY KEY, account TEXT NOT NULL, recipient INTEGER NOT NULL, text TEXT NOT NULL
+    );
+  `);
+
+  async function request(method, params, signal) {
+    const url = new URL(`https://api.steampowered.com/ISteamUser/${method}/`);
+    url.search = new URLSearchParams({key, ...params});
+    let response;
+    try {
+      response = await fetchSteam(url, {signal, redirect: 'error'});
+    } catch {
+      throw Error('Steam Web API request failed');
+    }
+    if (!response.ok) throw Error(`Steam ${method} returned HTTP ${response.status}`);
+    return response.json().catch(() => {
+      throw Error('Steam Web API returned invalid JSON');
+    });
+  }
+
+  async function scan(signal) {
+    const result = await request('GetFriendList/v1', {steamid: account, relationship: 'friend'}, signal);
+    const friends = result?.friendslist?.friends;
+    if (!Array.isArray(friends) || friends.some(friend => typeof friend?.steamid !== 'string' || !steamId.test(friend.steamid))) {
+      throw Error('Steam returned an invalid friends list');
+    }
+
+    const ids = [...new Set(friends.map(friend => friend.steamid))];
+    const players = new Map();
+    for (let offset = 0; offset < ids.length; offset += summaryLimit) {
+      const batch = ids.slice(offset, offset + summaryLimit);
+      const result = await request('GetPlayerSummaries/v2', {steamids: batch.join(',')}, signal);
+      if (!Array.isArray(result?.response?.players)) throw Error('Steam returned invalid player summaries');
+      const requested = new Set(batch);
+      for (const player of result.response.players) {
+        if (requested.has(player?.steamid)) players.set(player.steamid, player);
+      }
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = get('SELECT statuses FROM steam_friend_state WHERE account=? AND recipient=?', account, recipient);
+      const previous = JSON.parse(row?.statuses ?? '{}');
+      const current = {};
+      const alerts = row ? [] : [readyMessage];
+      for (const id of ids) {
+        const player = players.get(id);
+        const status = player?.personastate;
+        if (Number.isInteger(status) && status >= 1 && status <= 6) current[id] = true;
+        // Steam also reports state 0 when presence is hidden.
+        else if (status === 0 && player.communityvisibilitystate === 3) current[id] = false;
+        else if (previous[id] !== undefined) current[id] = previous[id];
+        if (previous[id] === false && current[id] === true) {
+          const name = (typeof player.personaname === 'string' ? player.personaname : '')
+            .replace(/\s+/g, ' ').trim().slice(0, 120) || id;
+          alerts.push(`${name} came online on Steam.`);
+        }
+      }
+      run(`INSERT INTO steam_friend_state VALUES(?,?,?)
+        ON CONFLICT(account,recipient) DO UPDATE SET statuses=excluded.statuses`,
+      account, recipient, JSON.stringify(current));
+      for (const alert of alerts) run('INSERT INTO steam_friend_alerts(account,recipient,text) VALUES(?,?,?)',
+        account, recipient, alert);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async function deliver(send) {
+    const pending = all('SELECT id,text FROM steam_friend_alerts WHERE account=? AND recipient=? ORDER BY id LIMIT 20',
+      account, recipient);
+    if (!pending.length) return;
+    await send(pending.map(alert => alert.text).join('\n'));
+    run('DELETE FROM steam_friend_alerts WHERE account=? AND recipient=? AND id<=?',
+      account, recipient, pending.at(-1).id);
+  }
+
+  return {scan, deliver};
+}
+
+export async function watchSteamFriends({store, recipient, send, signal}) {
+  const {TELEGRAM_STEAM_ID: account, TELEGRAM_STEAM_API_KEY: key} = process.env;
+  if (!account && !key) return;
+  if (!steamId.test(account) || !/^[a-f0-9]{32}$/i.test(key)) {
+    console.error('Steam alerts require TELEGRAM_STEAM_ID and TELEGRAM_STEAM_API_KEY');
+    return;
+  }
+
+  const monitor = openSteamMonitor({store, account, recipient, key});
+  let deliveryRetryAt = 0;
+  while (!signal.aborted) {
+    const started = performance.now();
+    try {
+      await monitor.scan(AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+    } catch (error) {
+      if (!signal.aborted) console.error(`Steam friend poll failed: ${error.message}`);
+    }
+    if (!signal.aborted && Date.now() >= deliveryRetryAt) {
+      try {
+        await monitor.deliver(send);
+      } catch (error) {
+        deliveryRetryAt = Date.now() + (error.retryAfter || 0) * 1000;
+        if (!signal.aborted) console.error('Steam alert delivery failed; will retry');
+      }
+    }
+    const delay = Math.max(0, randomInt(30000, 60001) - (performance.now() - started));
+    await sleep(delay, undefined, {signal}).catch(() => {});
+  }
+}

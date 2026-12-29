@@ -7,6 +7,7 @@ import {callMessageApi,messageSocket} from './message-api.mjs';
 import {openStore} from './store.mjs';
 import {hubSession} from './hub-access.mjs';
 import {deliverArtifact} from './message-artifacts.mjs';
+import {watchSteamFriends} from './steam-friends.mjs';
 import {telegramProgress} from './telegram-progress.mjs';
 import {telegramCommand,replyRoute,projectCommand} from './telegram-commands.mjs';
 import {telegramReasoningEffort} from './codex.mjs';
@@ -315,6 +316,9 @@ export async function main({progressInterval=8000,progressDelay=500,retryDelay=5
   checkSignIn();const signInTimer=setInterval(checkSignIn,signInInterval);
   const deployTimer=selfDeploy&&await watchDeploy(resolve('.'),{idle:()=>!working.size,restart:()=>{stopping=true;stop.abort();}});
   const worker=setInterval(()=>schedule(me),1000);
+  const steamTask=watchSteamFriends({store,recipient:david,signal:stop.signal,
+    send:text=>api('sendMessage',{chat_id:david,text},5000)
+  }).catch(()=>console.error('Steam monitor stopped during initialization'));
   try {
     while(!stopping) {
       try {
@@ -327,6 +331,6 @@ export async function main({progressInterval=8000,progressDelay=500,retryDelay=5
       }
       catch(e){if(stopping)break;console.error(e.message);await sleep(Math.max(5000,(e.retryAfter||0)*1000));}
     }
-  }finally{clearInterval(worker);clearInterval(rebootTimer);clearInterval(signInTimer);clearInterval(deployTimer);await Promise.allSettled([...working.values(),rebootTask,signInTask]);store.db.close();}
+  }finally{clearInterval(worker);clearInterval(rebootTimer);clearInterval(signInTimer);clearInterval(deployTimer);stop.abort();await Promise.allSettled([...working.values(),rebootTask,signInTask,steamTask]);store.db.close();}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main({signInCheck:claudeSignIn,selfDeploy:true}).catch(e=>{console.error(e.message);process.exitCode=1;});
