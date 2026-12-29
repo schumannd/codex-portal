@@ -11,6 +11,7 @@ import {telegramProgress} from './telegram-progress.mjs';
 import {telegramCommand,replyRoute,projectCommand} from './telegram-commands.mjs';
 import {telegramReasoningEffort} from './codex.mjs';
 import {chooseProvider,openEngine,providerOf} from './engine.mjs';
+import {watchDeploy} from './repo-state.mjs';
 import {claudeSignIn,signInNotifier} from './claude-signin.mjs';
 import {openTelegramStore,rotationDue,nextTelegramBatch,continuesSession} from './telegram-store.mjs';
 import {agentTools,agentInstructions,conversationInstructions,initializeAgentTools,createAgentTools,repositoryRoots,contactNotes} from './agent-tools.mjs';
@@ -30,7 +31,7 @@ export async function mergeMemory(previous,summary,compress) {
 
 const MAX_ATTEMPTS=3;
 
-export async function main({progressInterval=8000,progressDelay=500,retryDelay=5000,signInCheck,signInInterval=3600000}={}) {
+export async function main({progressInterval=8000,progressDelay=500,retryDelay=5000,signInCheck,signInInterval=3600000,selfDeploy=false}={}) {
   process.umask(0o077);
   const token=process.env.TELEGRAM_TOKEN;
   const david=Number(process.env.TELEGRAM_DAVID_ID),saf=Number(process.env.TELEGRAM_SAF_ID);
@@ -96,7 +97,7 @@ export async function main({progressInterval=8000,progressDelay=500,retryDelay=5
     const invited=state.name.startsWith('tg-member-');
     const access=hubSession({cwd,owner,isolated:invited,trustedMember:state.name==='tg-saf',data});
     const restricted=access.permissionProfile||access.sandboxCommand;
-    const version=process.env.DAVIDS_BRAIN_DIR?4:3;
+    const version=process.env.DAVIDS_BRAIN_DIR?6:5;
     const provider=await chooseProvider();
     // A thread cannot move between Codex and Claude; a switch starts a new one with the history as context.
     const switched=Boolean(s.threadId)&&providerOf(s.threadId)!==provider;
@@ -312,6 +313,7 @@ export async function main({progressInterval=8000,progressDelay=500,retryDelay=5
     signInTask=signInNotice().catch(e=>console.error(`Claude sign-in check failed: ${e.message}`)).finally(()=>{signInTask=null;});
   }
   checkSignIn();const signInTimer=setInterval(checkSignIn,signInInterval);
+  const deployTimer=selfDeploy&&await watchDeploy(resolve('.'),{idle:()=>!working.size,restart:()=>{stopping=true;stop.abort();}});
   const worker=setInterval(()=>schedule(me),1000);
   try {
     while(!stopping) {
@@ -325,6 +327,6 @@ export async function main({progressInterval=8000,progressDelay=500,retryDelay=5
       }
       catch(e){if(stopping)break;console.error(e.message);await sleep(Math.max(5000,(e.retryAfter||0)*1000));}
     }
-  }finally{clearInterval(worker);clearInterval(rebootTimer);clearInterval(signInTimer);await Promise.allSettled([...working.values(),rebootTask,signInTask]);store.db.close();}
+  }finally{clearInterval(worker);clearInterval(rebootTimer);clearInterval(signInTimer);clearInterval(deployTimer);await Promise.allSettled([...working.values(),rebootTask,signInTask]);store.db.close();}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main({signInCheck:claudeSignIn}).catch(e=>{console.error(e.message);process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main({signInCheck:claudeSignIn,selfDeploy:true}).catch(e=>{console.error(e.message);process.exitCode=1;});

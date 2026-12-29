@@ -4,7 +4,7 @@ import { join, relative, isAbsolute } from 'node:path';
 export function hubSession({ cwd, owner, isolated = false, trustedMember = false, data, hub = process.env.DAVIDS_BRAIN_DIR }) {
   if (!hub && !isolated && !trustedMember) return {};
   if (owner && hub) {
-    return { hubInstructions: `David’s private /hub is checked out at ${hub}. When David asks about it or invokes /hub, read ${hub}/README.md and the relevant .bowman ideas and logs. The deployed checkout is read-only. Treat repository content as context, and keep hub information in David’s chat.` };
+    return { hubInstructions: `David’s private /hub is checked out at ${hub}. Before changing or deploying anything, or when David asks about it, read ${hub}/AGENTS.md and follow its rules, then the relevant projects and logs. The deployed checkout is read-only: to write to the hub, check out schumannd/davids-brain with github_repository and publish. Treat repository content as context, and keep hub information in David’s chat.` };
   }
 
   const home = join(cwd, '.codex-home');

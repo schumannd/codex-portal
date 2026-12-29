@@ -10,6 +10,7 @@ import { hubSession } from './hub-access.mjs';
 import { telegramReasoningEffort } from './codex.mjs';
 import { chooseProvider, outageReason, openEngine, providerOf } from './engine.mjs';
 import {agentTools,agentInstructions,conversationInstructions,initializeAgentTools,createAgentTools,repositoryRoots} from './agent-tools.mjs';
+import {unpushedWarning,watchDeploy} from './repo-state.mjs';
 
 process.umask(0o077);
 const origin = process.env.ORIGIN || 'https://app.schumann.com.de';
@@ -82,7 +83,7 @@ async function engine(s,{audio=false}={}) {
     const tools=invited?undefined:createAgentTools({store,cwd,viewer:owner?'david':safiya?'safiya':'other',githubEnabled:!restricted});
     const availableTools=invited?[]:restricted?agentTools.filter(tool=>tool.name!=='github_repository'):agentTools;
     const registered=get('SELECT * FROM agent_threads WHERE session=?',s.id);
-    const version=process.env.DAVIDS_BRAIN_DIR?4:3;
+    const version=process.env.DAVIDS_BRAIN_DIR?6:5;
     const upgrade=s.threadId&&(registered?.threadId!==s.threadId||registered?.version!==version||providerOf(s.threadId)!==provider);
     let instructions=invited?'You are PyDavid. Use only the current private conversation and its workspace.':restricted?conversationInstructions:agentInstructions;
     if(access.hubInstructions)instructions+=' '+access.hubInstructions;
@@ -124,11 +125,13 @@ const localApi=await listenMessageApi({store,runMessage:async (metadata,{setActi
     e=await engine(s,{audio:inputs.some(i=>i.type==='localAudio')});
     event(s.id,{method:'portal/prompt',params:{text:metadata.text,files:metadata.files.map(f=>f.name),folder:metadata.folder}});
     const effort = metadata.source === 'telegram' ? telegramReasoningEffort : undefined;
-    return await sessionResponse(e,messagePrompt(metadata,outbox),{inputs,effort,onActivity:setActivity,subscribe:observe=>{
+    let reply=await sessionResponse(e,messagePrompt(metadata,outbox),{inputs,effort,onActivity:setActivity,subscribe:observe=>{
       if(!observers.has(s.id))observers.set(s.id,new Set());
       observers.get(s.id).add(observe);
       return ()=>{const set=observers.get(s.id);set?.delete(observe);if(!set?.size)observers.delete(s.id);};
     }});
+    if(get('SELECT name FROM accounts WHERE id=?',s.account)?.name==='owner')reply+=await unpushedWarning('/opt/codex-portal');
+    return reply;
   }catch(err){
     e?.close();live.delete(s.id);
     const reason=await outageReason();
@@ -137,4 +140,5 @@ const localApi=await listenMessageApi({store,runMessage:async (metadata,{setActi
   }finally{locks.delete(s.id);}
 }});
 const server=app.listen(Number(process.env.PORT||3000),'127.0.0.1',()=>console.log('Codex portal listening on loopback'));
+watchDeploy(resolve('.'),{idle:()=>!locks.size,restart:()=>process.exit(75)});
 async function shutdown(){server.close();localApi.close();for(const p of live.values())(await p.catch(()=>null))?.close();process.exit(0);}process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
