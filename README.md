@@ -147,4 +147,4 @@ Reply context: when a message replies to another message in the same private cha
 
 ## Pushing and deploying bot changes
 
-PyDavid commits and pushes its changes with `github_repository publish` (its shell cannot write `.git`), which rebases onto the remote first. Once `/opt/codex-portal` is clean, equal to `origin/main` and idle, both services restart themselves (`src/repo-state.mjs`). Replies to David warn about unpushed work. The video site folders become editable for the bot when the server grants `codexportal` write access to them.
+PyDavid commits and pushes its changes with `github_repository publish` (its shell cannot write `.git`), which rebases onto the remote first and never force-pushes. On a conflict the rebase stays open: the bot resolves the files, reruns the tests and publishes again. Once `/opt/codex-portal` is clean, equal to `origin/main` and idle, both services restart themselves (`src/repo-state.mjs`). Replies to David warn about unpushed work. The video site folders become editable for the bot when the server grants `codexportal` write access to them.

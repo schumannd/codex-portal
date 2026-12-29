@@ -24,17 +24,25 @@ export function createGitHubTool({cwd,repositoryRoot=join(cwd,'repositories'),lo
    if(a.action==='publish') {
     if(!existsSync(path))throw Error('Check out the repository first.');
     if(await git('-C',path,'remote','get-url','origin')!==`git@github.com:${a.repository}.git`)throw Error('Repository origin does not match.');
+    const identity=['-c','user.name=PyDavid','-c','user.email=schumannd@users.noreply.github.com','-c','core.editor=true'];
+    // A conflict leaves the rebase open: the agent fixes the files and publishes again.
+    const rebase=async(...args)=>{try{await git('-C',path,...identity,'rebase',...args);}catch(e){const files=await git('-C',path,'diff','--name-only','--diff-filter=U');if(!files)throw e;throw Error(`Merge conflict with newer work in: ${files.split('\n').join(', ')}. Edit these files to keep the intent of both sides, remove the conflict markers, rerun the tests, then call publish again.`);}};
+    const state=await git('-C',path,'rev-parse','--git-path','rebase-merge');
+    if(state&&existsSync(resolve(path,state))){
+     await git('-C',path,'add','--all');
+     if(/^\+(<{7}|>{7}) /m.test(await git('-C',path,'diff','--cached')))throw Error('Conflict markers remain; resolve them before publishing.');
+     await rebase('--continue');
+    }
     const branch=await git('-C',path,'branch','--show-current');if(!branch||(a.branch&&a.branch!==branch))throw Error('Check out the intended branch before publishing.');
     if(typeof a.message!=='string'||!a.message.trim()||a.message.length>500)throw Error('Provide a commit message of 1–500 characters.');
     await git('-C',path,'add','--all');
     const diff=await git('-C',path,'diff','--cached');
     if(/-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|\b\d{6,}:[A-Za-z0-9_-]{25,}|\b(?:ghp_|github_pat_|sk-proj-)[A-Za-z0-9_]{20,}/.test(diff))throw Error('Possible credential in staged changes; remove it before publishing.');
-    if(diff)await git('-C',path,'-c','user.name=PyDavid','-c','user.email=schumannd@users.noreply.github.com','commit','-m',a.message);
+    if(diff)await git('-C',path,...identity,'commit','-m',a.message);
     // Someone else may have pushed first: replay the new commit on top, never force.
     await git('-C',path,'fetch','origin');
     if(await git('-C',path,'branch','-r','--list',`origin/${branch}`)){
-     try{await git('-C',path,'-c','user.name=PyDavid','-c','user.email=schumannd@users.noreply.github.com','rebase','--autostash',`origin/${branch}`);}
-     catch(e){await git('-C',path,'rebase','--abort').catch(()=>{});throw e;}
+     await rebase(`origin/${branch}`);
     }
     await git('-C',path,'push','--set-upstream','origin',branch);
     const commit=await git('-C',path,'rev-parse','HEAD');

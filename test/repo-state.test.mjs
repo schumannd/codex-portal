@@ -28,3 +28,23 @@ test('unpushed work is reported; a pushed change restarts an idle service; publi
   busy=false;for(let i=0;i<200&&!restarts;i++)await sleep(100);clearInterval(timer);assert.ok(restarts>0);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('a publish conflict is resolved in the files and published without losing either side',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'repo-conflict-'));
+ const git=(cwd,...a)=>execFileSync('git',['-C',cwd,'-c','user.name=t','-c','user.email=t@t',...a],{stdio:'pipe'}).toString();
+ const live=join(dir,'live'),other=join(dir,'other'),bare=join(dir,'bare.git');
+ try {
+  execFileSync('git',['init','-q','--bare','-b','main',bare]);execFileSync('git',['clone','-q',bare,live],{stdio:'pipe'});
+  writeFileSync(join(live,'a'),'base\n');git(live,'add','-A');git(live,'commit','-qm','base');git(live,'push','-q','-u','origin','HEAD:main');
+  execFileSync('git',['clone','-q',bare,other],{stdio:'pipe'});writeFileSync(join(other,'a'),'theirs\n');git(other,'commit','-qam','theirs');git(other,'push','-q');
+  writeFileSync(join(live,'a'),'mine\n');
+  const tool=createGitHubTool({cwd:dir,localRepositories:{'schumannd/x':live},run:async(c,a)=>a.includes('get-url')?'git@github.com:schumannd/x.git':execFileSync(c,a,{stdio:'pipe'}).toString().trim()});
+  const publish=()=>tool({tool:'github_repository',arguments:{action:'publish',repository:'schumannd/x',message:'mine'}});
+  assert.match((await publish()).contentItems[0].text,/Merge conflict with newer work in: a/);
+  assert.match((await publish()).contentItems[0].text,/Conflict markers remain/);
+  writeFileSync(join(live,'a'),'theirs and mine\n');
+  const done=await publish();assert.equal(done.success,true,done.contentItems[0].text);
+  assert.equal(git(bare,'show','main:a'),'theirs and mine\n');
+  assert.equal(git(bare,'log','--format=%s','main'),'mine\ntheirs\nbase\n');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
