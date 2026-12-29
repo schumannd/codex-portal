@@ -72,6 +72,8 @@ ssh -t devServer 'sudo -iu codexportal env CLAUDE_CONFIG_DIR=/var/lib/codex-port
 ssh -t devServer 'sudo -iu codexportal env CLAUDE_CONFIG_DIR=/var/lib/codex-portal/.claude node /opt/codex-portal/src/allowance.mjs'
 ```
 
+The Telegram bot checks that sign-in hourly (`src/claude-signin.mjs`) and messages David, with the command above, when it is missing or rejected, or three days before it ends; then once a day until fixed. A sign-in lasts until a fixed date shown by `claude auth status --text`, and using it does not extend it.
+
 A message that cannot be answered is not retried in silence: the bot replies with the reason at once when no subscription has allowance, and otherwise after three failed attempts.
 
 The second command prints both readings and the choice. On Claude, David's sessions have the full tool set inside the same writable folders as Codex; other users get file tools confined to their workspace, web search and the bot's tools, without a shell.
