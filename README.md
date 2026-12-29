@@ -65,7 +65,14 @@ Credentials and approved user IDs live only in root-readable `/etc/codex-telegra
 
 David's `tg-david` sessions belong to the portal `owner` account; Saf's `tg-saf` sessions belong to a separate `telegram-saf` account. Each has separate accumulated memory at `/var/lib/codex-portal/data/telegram/tg-david/memory.txt` or `tg-saf/memory.txt`. Important facts are summarized and appended when rotating. More than 2,000 lines triggers compression to at most 100 lines. Earlier memory is backed up before replacement; full session event history is retained. The next conversation receives its own memory as context. Memory is stored in SQLite as the recovery source and atomically exported to text files. These are trusted users sharing one OS service account, not hostile-tenant isolation.
 
-PyDavid requests high Codex reasoning effort for new and resumed Telegram chats, named project conversations, and memory summaries.
+PyDavid picks the subscription for each message with `src/allowance.mjs`: the one with more allowance left in its tightest window, Codex (`gpt-6.2-sol`, medium effort) or Claude (`claude-sonnet-5-6`, medium effort). Ties go to Codex, and so do voice notes while Codex has any allowance, because Claude cannot listen to audio. Claude is used only after the service user has its own login (once, in a normal terminal):
+
+```sh
+ssh -t devServer 'sudo -iu codexportal env CLAUDE_CONFIG_DIR=/var/lib/codex-portal/.claude /opt/auto-development/claude auth login'
+ssh -t devServer 'sudo -iu codexportal env CLAUDE_CONFIG_DIR=/var/lib/codex-portal/.claude node /opt/codex-portal/src/allowance.mjs'
+```
+
+The second command prints both readings and the choice. On Claude, David's sessions have the full tool set inside the same writable folders as Codex; other users get file tools confined to their workspace, web search and the bot's tools, without a shell.
 
 Incoming updates are committed to SQLite before Telegram acknowledges them. Duplicate update IDs are ignored. A separate worker for each person serializes their prompts and preserves reply chunks across restarts. Delivery is at least once: a crash after Telegram accepts a reply but before the local delivery checkpoint may duplicate a reply. Interrupted generation can also be retried. Review `journalctl -u codex-telegram`; message bodies and credentials are not logged there. Back up `/var/lib/codex-portal` consistently. Restart the Telegram service to apply code or configuration changes.
 

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-export const telegramReasoningEffort = 'high';
+export const telegramReasoningEffort = 'medium';
 
 export class CodexSession {
   constructor(cwd, onEvent, command = process.env.CODEX_BIN || 'codex', options = {}) {
@@ -42,7 +42,7 @@ export class CodexSession {
   fail(error) { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error); } this.pending.clear(); this.onEvent({ method: 'portal/disconnected', params: { message: error.message } }); }
   async start(cwd, threadId) {
     await this.ready;
-    const params = { cwd, approvalPolicy: 'never', ...(this.options.permissionProfile?{permissions:this.options.permissionProfile}:{sandbox:'workspace-write'}), ...(this.options.developerInstructions?{developerInstructions:this.options.developerInstructions}:{}) };
+    const params = { cwd, approvalPolicy: 'never', ...(this.options.model?{model:this.options.model}:{}), ...(this.options.permissionProfile?{permissions:this.options.permissionProfile}:{sandbox:'workspace-write'}), ...(this.options.developerInstructions?{developerInstructions:this.options.developerInstructions}:{}) };
     if(!threadId && this.options.dynamicTools?.length)params.dynamicTools=this.options.dynamicTools;
     const r = await this.rpc(threadId ? 'thread/resume' : 'thread/start', threadId ? { ...params, threadId, excludeTurns: true } : params);
     this.threadId = r.thread.id; return this.threadId;
@@ -52,6 +52,7 @@ export class CodexSession {
       threadId: this.threadId,
       input: [{ type: 'text', text }, ...attachments],
       effort,
+      ...(this.options.model ? { model: this.options.model } : {}),
     };
     const { permissionProfile, writableRoots } = this.options;
     if (permissionProfile) params.permissions = permissionProfile;

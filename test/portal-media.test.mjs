@@ -32,7 +32,7 @@ test('portal process receives media through its local API and runs an app-server
  const firstPrompt=session=>check.all('SELECT payload FROM events WHERE session=? ORDER BY id',session)
    .map(row=>JSON.parse(row.payload)).find(event=>event.method==='test/prompt').params;
  const telegramPrompt=firstPrompt(state.session);
- assert.equal(telegramPrompt.effort,'high');
+ assert.equal(telegramPrompt.effort,'medium');
  assert.ok(telegramPrompt.input[0].text.includes(metadata.files[0].path));
  assert.deepEqual(telegramPrompt.input.slice(1),[{type:'localAudio',path:metadata.files[0].path},{type:'localImage',path:metadata.files[1].path}]);
  assert.equal(Object.hasOwn(firstPrompt(localSession),'effort'),false);

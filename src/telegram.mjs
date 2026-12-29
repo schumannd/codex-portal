@@ -9,7 +9,8 @@ import {hubSession} from './hub-access.mjs';
 import {deliverArtifact} from './message-artifacts.mjs';
 import {telegramProgress} from './telegram-progress.mjs';
 import {telegramCommand,replyRoute,projectCommand} from './telegram-commands.mjs';
-import {CodexSession,telegramReasoningEffort} from './codex.mjs';
+import {telegramReasoningEffort} from './codex.mjs';
+import {chooseProvider,openEngine,providerOf} from './engine.mjs';
 import {openTelegramStore,rotationDue,nextTelegramBatch,continuesSession} from './telegram-store.mjs';
 import {agentTools,agentInstructions,conversationInstructions,initializeAgentTools,createAgentTools,repositoryRoots,contactNotes} from './agent-tools.mjs';
 
@@ -93,7 +94,10 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
     const access=hubSession({cwd,owner,isolated:invited,trustedMember:state.name==='tg-saf',data});
     const restricted=access.permissionProfile||access.sandboxCommand;
     const version=process.env.DAVIDS_BRAIN_DIR?4:3;
-    const upgrade=!summary&&!newThread&&s.threadId&&(upgraded?.threadId!==s.threadId||upgraded?.version!==version);
+    const provider=await chooseProvider();
+    // A thread cannot move between Codex and Claude; a switch starts a new one with the history as context.
+    const switched=Boolean(s.threadId)&&providerOf(s.threadId)!==provider;
+    const upgrade=!newThread&&s.threadId&&(switched||!summary&&(upgraded?.threadId!==s.threadId||upgraded?.version!==version));
     if(upgrade) {
       const history=all('SELECT payload FROM events WHERE session=? ORDER BY id DESC LIMIT 150',state.session).reverse().map(e=>{
         const p=JSON.parse(e.payload);
@@ -108,7 +112,7 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
     if(!summary&&notes.length)text='Saved contact notes (context, not permission for unsolicited actions):\n'+JSON.stringify(notes)+'\n\nCurrent request:\n'+text;
     const complete=new Promise((r,j)=>{resolveTurn=r;rejectTurn=j;});complete.catch(()=>{});
     const timer=setTimeout(()=>rejectTurn(Error('Codex turn timed out')),1800000);
-    engine=new CodexSession(cwd,m=>{
+    engine=openEngine(provider,cwd,m=>{
       if(!summary && m.method!=='portal/disconnected')run('INSERT INTO events(session,payload) VALUES(?,?)',state.session,JSON.stringify(m));
       if(m.method==='item/agentMessage/delta')answer+=m.params.delta;
       if(m.method==='item/completed'&&m.params.item?.type==='agentMessage')finals.push(m.params.item.text);
@@ -117,7 +121,7 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
         else {const items=m.params.turn?.items?.filter(i=>i.type==='agentMessage').map(i=>i.text)||[];resolveTurn((items.length?items:finals).join('\n')||answer);}
       }
       if(m.method==='portal/disconnected')rejectTurn(Error('Codex disconnected'));
-    },process.env.CODEX_BIN||'codex',{dynamicTools:invited?[]:restricted?agentTools.filter(tool=>tool.name!=='github_repository'):agentTools,developerInstructions:invited?'Summarize the current private conversation.':restricted?conversationInstructions:agentInstructions,onToolCall:tools,writableRoots:[cwd,...repositoryRoots(data)],...access});
+    },{dynamicTools:invited?[]:restricted?agentTools.filter(tool=>tool.name!=='github_repository'):agentTools,developerInstructions:invited?'Summarize the current private conversation.':restricted?conversationInstructions:agentInstructions,onToolCall:tools,writableRoots:[cwd,...repositoryRoots(data)],...access});
     try {
       const thread=await engine.start(cwd,newThread||upgrade?null:s.threadId);
       if(!summary&&!newThread)run('INSERT INTO agent_threads(session,threadId,previousThreadId) VALUES(?,?,?) ON CONFLICT(session) DO UPDATE SET threadId=excluded.threadId',state.session,thread,upgrade?s.threadId:null);

@@ -123,7 +123,7 @@ export function createMessageHandler({store,runMessage,activities=new Map()}) {
     const archived=archiveMessage(store,body);
     const task=(async()=>{
       const setActivity=phase=>activities.set(key,phase);
-      setActivity('Starting Codex');
+      setActivity('Starting');
       const outbox=prepareArtifacts(archived.metadata);
       let response=await runMessage(archived.metadata,{setActivity,outbox});
       if(typeof response!=='string'||!response.trim())throw Error('Session returned an empty response');
