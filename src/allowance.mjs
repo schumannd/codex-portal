@@ -60,6 +60,14 @@ async function reading(name,read) {
     return cached?.value??null;
   }
 }
+// Why no subscription can answer right now, in words for the person waiting; null if one should be able to.
+export async function outageReason({readers={codex:readCodex,claude:readClaude}}={}) {
+  cache.delete('codex');
+  const signedIn=existsSync(credentials());
+  if(await reading('codex',readers.codex)!==0)return null;
+  if(!signedIn)return 'Codex has no allowance left and Claude is not signed in on the server.';
+  return await reading('claude',readers.claude)===0?'Codex and Claude both have no allowance left.':null;
+}
 export function pick({codex,claude},{audio=false}={}) {
   // Only Codex can listen to voice notes, so it keeps them while it has anything left.
   if(audio&&codex>0)return 'codex';

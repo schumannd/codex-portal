@@ -27,7 +27,9 @@ export async function mergeMemory(previous,summary,compress) {
   return compressed+'\n';
 }
 
-export async function main({progressInterval=8000,progressDelay=500}={}) {
+const MAX_ATTEMPTS=3;
+
+export async function main({progressInterval=8000,progressDelay=500,retryDelay=5000}={}) {
   process.umask(0o077);
   const token=process.env.TELEGRAM_TOKEN;
   const david=Number(process.env.TELEGRAM_DAVID_ID),saf=Number(process.env.TELEGRAM_SAF_ID);
@@ -40,7 +42,7 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
   if(!store.db.prepare('PRAGMA table_info(telegram_tool_threads)').all().some(c=>c.name==='version'))store.db.exec('ALTER TABLE telegram_tool_threads ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
   const idleMs=Number(process.env.TELEGRAM_IDLE_MINUTES||0)*60000;
   const minMessages=Number(process.env.TELEGRAM_MIN_MESSAGES||0);
-  const stop=new AbortController();let stopping=false;const working=new Map();
+  const stop=new AbortController();let stopping=false;const working=new Map(),failures=new Map();
   async function api(method,body={},timeout=45000) {
     const multipart = body instanceof FormData;
     const response=await fetch(`https://api.telegram.org/bot${token}/${method}`,{
@@ -247,12 +249,26 @@ export async function main({progressInterval=8000,progressDelay=500}={}) {
     }
     run("UPDATE telegram_inbox SET status='done' WHERE id=? AND status='ready'",job.id);
   }
+  // A message that cannot be answered gets told why instead of being retried in silence.
+  function giveUp(jobs,error) {
+    const id=jobs[0].id;
+    // Only failed generation counts: not sending, a busy session or the portal restarting.
+    if(get('SELECT status FROM telegram_inbox WHERE id=?',id)?.status!=='running'
+      ||error.status===409||['ECONNREFUSED','ENOENT'].includes(error.code))return false;
+    const attempts=(failures.get(id)||0)+1;
+    if(error.status!==503&&attempts<MAX_ATTEMPTS){failures.set(id,attempts);return false;}
+    failures.delete(id);
+    const reason=error.status===503?error.message:'The request kept failing on the server.';
+    for(const member of jobs.slice(1))run("UPDATE telegram_inbox SET status='done' WHERE id=?",member.id);
+    run("UPDATE telegram_inbox SET status='ready',reply=? WHERE id=?",`I couldn't answer that. ${reason} Please send it again later.`,id);
+    return true;
+  }
   function launch(key,jobs,bot) {
     const job=jobs[0];
     const task=(job?processMessage(jobs,bot):rotate(key)).catch(async error=>{
       if(!stopping)console.error(`Telegram ${job?`job ${job.id}`:'memory rotation'} failed: ${error.message}`);
-      if(job)for(const member of jobs)run("UPDATE telegram_inbox SET status='pending' WHERE id=? AND status='running'",member.id);
-      if(!stopping)await sleep(Math.max(5000,(error.retryAfter||0)*1000),undefined,{signal:stop.signal}).catch(()=>{});
+      if(job&&!stopping&&!giveUp(jobs,error))for(const member of jobs)run("UPDATE telegram_inbox SET status='pending' WHERE id=? AND status='running'",member.id);
+      if(!stopping)await sleep(Math.max(retryDelay,(error.retryAfter||0)*1000),undefined,{signal:stop.signal}).catch(()=>{});
     }).finally(()=>working.delete(key));
     working.set(key,task);
   }

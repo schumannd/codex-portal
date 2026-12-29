@@ -72,6 +72,8 @@ ssh -t devServer 'sudo -iu codexportal env CLAUDE_CONFIG_DIR=/var/lib/codex-port
 ssh -t devServer 'sudo -iu codexportal env CLAUDE_CONFIG_DIR=/var/lib/codex-portal/.claude node /opt/codex-portal/src/allowance.mjs'
 ```
 
+A message that cannot be answered is not retried in silence: the bot replies with the reason at once when no subscription has allowance, and otherwise after three failed attempts.
+
 The second command prints both readings and the choice. On Claude, David's sessions have the full tool set inside the same writable folders as Codex; other users get file tools confined to their workspace, web search and the bot's tools, without a shell.
 
 Incoming updates are committed to SQLite before Telegram acknowledges them. Duplicate update IDs are ignored. A separate worker for each person serializes their prompts and preserves reply chunks across restarts. Delivery is at least once: a crash after Telegram accepts a reply but before the local delivery checkpoint may duplicate a reply. Interrupted generation can also be retried. Review `journalctl -u codex-telegram`; message bodies and credentials are not logged there. Back up `/var/lib/codex-portal` consistently. Restart the Telegram service to apply code or configuration changes.

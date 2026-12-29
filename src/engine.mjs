@@ -1,6 +1,6 @@
 import {CodexSession} from './codex.mjs';
 import {ClaudeSession,isClaudeThread} from './claude.mjs';
-export {chooseProvider} from './allowance.mjs';
+export {chooseProvider,outageReason} from './allowance.mjs';
 
 export const CODEX_MODEL='gpt-6.2-sol';
 export const providerOf=threadId=>isClaudeThread(threadId)?'claude':'codex';

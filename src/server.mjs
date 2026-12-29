@@ -8,7 +8,7 @@ import { openStore, hash } from './store.mjs';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { hubSession } from './hub-access.mjs';
 import { telegramReasoningEffort } from './codex.mjs';
-import { chooseProvider, openEngine, providerOf } from './engine.mjs';
+import { chooseProvider, outageReason, openEngine, providerOf } from './engine.mjs';
 import {agentTools,agentInstructions,conversationInstructions,initializeAgentTools,createAgentTools,repositoryRoots} from './agent-tools.mjs';
 
 process.umask(0o077);
@@ -129,7 +129,12 @@ const localApi=await listenMessageApi({store,runMessage:async (metadata,{setActi
       observers.get(s.id).add(observe);
       return ()=>{const set=observers.get(s.id);set?.delete(observe);if(!set?.size)observers.delete(s.id);};
     }});
-  }catch(err){e?.close();live.delete(s.id);throw err;}finally{locks.delete(s.id);}
+  }catch(err){
+    e?.close();live.delete(s.id);
+    const reason=await outageReason();
+    if(reason){console.error(err.message);throw fail(503,reason);}
+    throw err;
+  }finally{locks.delete(s.id);}
 }});
 const server=app.listen(Number(process.env.PORT||3000),'127.0.0.1',()=>console.log('Codex portal listening on loopback'));
 async function shutdown(){server.close();localApi.close();for(const p of live.values())(await p.catch(()=>null))?.close();process.exit(0);}process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
