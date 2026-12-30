@@ -39,7 +39,8 @@ app.set('trust proxy', 'loopback');
 const limits = new Map();
 app.use('/api', (req,res,next) => { const key = req.ip; const now = Date.now(); let l=limits.get(key); if (!l || l.until<now) { l={n:0,until:now+60000}; limits.set(key,l); } if (++l.n>180) return res.status(429).json({error:'Too many requests'}); next(); });
 setInterval(() => { const now=Date.now(); for (const [k,v] of limits) if(v.until<now) limits.delete(k); run('DELETE FROM auth WHERE expires<?',now); run('DELETE FROM challenges WHERE expires<?',now); },60000).unref();
-// The wardrobe app (schumannd/kleiderschrank) uses the same passkey sign-in; its data is kept per account.
+// The wardrobe app (schumannd/kleiderschrank) is public: every device gets its own wardrobe by cookie.
+// A device that visits while signed in here is bound to that account and trusted.
 app.use('/kleiderschrank', wardrobe({dataDir:join(data,'wardrobe'),account:req=>authenticated(req)?.account,selfTest:process.env.NODE_ENV!=='test',
   ask:createAsk({provider:()=>chooseProvider(),codex:{model:CODEX_MODEL},claude:{bin:claudeBin(),configDir:claudeDir()}})}));
 app.get('/health', (_req,res) => res.json({ok:true}));
