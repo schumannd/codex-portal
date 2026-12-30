@@ -148,3 +148,7 @@ Reply context: when a message replies to another message in the same private cha
 ## Pushing and deploying bot changes
 
 PyDavid commits and pushes its changes with `github_repository publish` (its shell cannot write `.git`), which rebases onto the remote first and never force-pushes. On a conflict the rebase stays open: the bot resolves the files, reruns the tests and publishes again. Once `/opt/codex-portal` is clean, equal to `origin/main` and idle, both services restart themselves (`src/repo-state.mjs`). Replies to David warn about unpushed work. The video site folders become editable for the bot when the server grants `codexportal` write access to them.
+
+## Kleiderschrank
+
+`/kleiderschrank/` serves the wardrobe app from the public [`schumannd/kleiderschrank`](https://github.com/schumannd/kleiderschrank) repository, pinned to a commit tarball in `package.json`. It uses the portal's passkey sign-in and stores photos per account under `DATA_DIR/wardrobe`. To update it, push that repository, run `npm install --save-exact https://codeload.github.com/schumannd/kleiderschrank/tar.gz/<commit>` here, and push. `/kleiderschrank/health` shows whether background removal and the AI passed their self-test (it runs once per app version). `.npmrc` keeps onnxruntime from downloading GPU libraries.

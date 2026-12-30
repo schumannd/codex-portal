@@ -1,4 +1,5 @@
 import express from 'express';
+import {wardrobe,createAsk} from 'kleiderschrank';
 import {listenMessageApi,messagePrompt,nativeMediaInputs} from './message-api.mjs';
 import {sessionResponse} from './session-response.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -8,7 +9,8 @@ import { openStore, hash } from './store.mjs';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { hubSession } from './hub-access.mjs';
 import { telegramReasoningEffort } from './codex.mjs';
-import { chooseProvider, outageReason, openEngine, providerOf } from './engine.mjs';
+import { chooseProvider, outageReason, openEngine, providerOf, CODEX_MODEL } from './engine.mjs';
+import { claudeBin, claudeDir } from './allowance.mjs';
 import {agentTools,agentInstructions,conversationInstructions,initializeAgentTools,createAgentTools,repositoryRoots} from './agent-tools.mjs';
 import {unpushedWarning,watchDeploy} from './repo-state.mjs';
 
@@ -37,6 +39,9 @@ app.set('trust proxy', 'loopback');
 const limits = new Map();
 app.use('/api', (req,res,next) => { const key = req.ip; const now = Date.now(); let l=limits.get(key); if (!l || l.until<now) { l={n:0,until:now+60000}; limits.set(key,l); } if (++l.n>180) return res.status(429).json({error:'Too many requests'}); next(); });
 setInterval(() => { const now=Date.now(); for (const [k,v] of limits) if(v.until<now) limits.delete(k); run('DELETE FROM auth WHERE expires<?',now); run('DELETE FROM challenges WHERE expires<?',now); },60000).unref();
+// The wardrobe app (schumannd/kleiderschrank) uses the same passkey sign-in; its data is kept per account.
+app.use('/kleiderschrank', wardrobe({dataDir:join(data,'wardrobe'),account:req=>authenticated(req)?.account,selfTest:process.env.NODE_ENV!=='test',
+  ask:createAsk({provider:()=>chooseProvider(),codex:{model:CODEX_MODEL},claude:{bin:claudeBin(),configDir:claudeDir()}})}));
 app.get('/health', (_req,res) => res.json({ok:true}));
 app.get('/api/auth/status', (req,res) => res.json({authenticated:!!authenticated(req)}));
 app.post('/api/auth/register/options', async(req,res) => {
