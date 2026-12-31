@@ -66,4 +66,12 @@ test('Steam monitor scopes alerts, batches summaries, and only reports observed 
   await reopened.scan();
   await reopened.deliver(send);
   assert.equal(messages.length, 2);
+
+  statuses.set(friends[1], 0);
+  await reopened.scan();
+  await reopened.deliver(send);
+  assert.equal(messages[2], `${friends[1]} went offline on Steam.`);
+  await reopened.scan();
+  await reopened.deliver(send);
+  assert.equal(messages.length, 3);
 });

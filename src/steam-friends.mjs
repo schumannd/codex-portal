@@ -64,10 +64,11 @@ export function openSteamMonitor({store, account, recipient, key, fetchSteam = f
         // Steam also reports state 0 when presence is hidden.
         else if (status === 0 && player.communityvisibilitystate === 3) current[id] = false;
         else if (previous[id] !== undefined) current[id] = previous[id];
-        if (previous[id] === false && current[id] === true) {
+        if (previous[id] !== undefined && current[id] !== undefined && previous[id] !== current[id]) {
           const name = (typeof player.personaname === 'string' ? player.personaname : '')
             .replace(/\s+/g, ' ').trim().slice(0, 120) || id;
-          alerts.push(`${name} came online on Steam.`);
+          const change = current[id] ? 'came online' : 'went offline';
+          alerts.push(`${name} ${change} on Steam.`);
         }
       }
       run(`INSERT INTO steam_friend_state VALUES(?,?,?)
