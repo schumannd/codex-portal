@@ -8,6 +8,7 @@ import {openStore} from './store.mjs';
 import {hubSession} from './hub-access.mjs';
 import {deliverArtifact} from './message-artifacts.mjs';
 import {watchSteamFriends} from './steam-friends.mjs';
+import {urgentCaller} from './urgent-call.mjs';
 import {telegramProgress} from './telegram-progress.mjs';
 import {telegramCommand,replyRoute,projectCommand} from './telegram-commands.mjs';
 import {telegramReasoningEffort} from './codex.mjs';
@@ -316,7 +317,7 @@ export async function main({progressInterval=8000,progressDelay=500,retryDelay=5
   checkSignIn();const signInTimer=setInterval(checkSignIn,signInInterval);
   const deployTimer=selfDeploy&&await watchDeploy(resolve('.'),{idle:()=>!working.size,restart:()=>{stopping=true;stop.abort();}});
   const worker=setInterval(()=>schedule(me),1000);
-  const steamTask=watchSteamFriends({store,recipient:david,signal:stop.signal,
+  const steamTask=watchSteamFriends({store,recipient:david,signal:stop.signal,call:urgentCaller(),
     send:text=>api('sendMessage',{chat_id:david,text},5000)
   }).catch(()=>console.error('Steam monitor stopped during initialization'));
   try {

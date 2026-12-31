@@ -15,6 +15,9 @@ test('Steam monitor scopes alerts, batches summaries, and only reports observed 
     get: (sql, ...args) => db.prepare(sql).get(...args),
     all: (sql, ...args) => db.prepare(sql).all(...args)
   };
+  db.exec(`CREATE TABLE steam_friend_alerts (
+    id INTEGER PRIMARY KEY, account TEXT NOT NULL, recipient INTEGER NOT NULL, text TEXT NOT NULL
+  )`);
   const statuses = new Map([[friends[0], 1], [friends[1], 0], [friends[2], 2]]);
   const batches = [];
   let failLastBatch = false;
@@ -40,10 +43,14 @@ test('Steam monitor scopes alerts, batches summaries, and only reports observed 
   const monitor = open(101);
   const messages = [];
   const send = async text => messages.push(text);
+  const calls = [];
+  const call = async text => calls.push(text);
   await monitor.scan();
+  await monitor.ring(call);
   assert.deepEqual(batches, [100, 1]);
   await monitor.deliver(send);
   assert.deepEqual(messages, ['Steam friend alerts are active for adam_der_profi.']);
+  assert.equal(calls.length, 0);
 
   statuses.set(friends[1], 1);
   statuses.set(friends[2], 0);
@@ -54,16 +61,23 @@ test('Steam monitor scopes alerts, batches summaries, and only reports observed 
 
   failLastBatch = false;
   await monitor.scan();
+  await open(202).ring(call);
+  assert.equal(calls.length, 0);
+  await monitor.ring(call);
+  assert.deepEqual(calls, ['A Steam friend came online. Check Telegram for details.']);
   await assert.rejects(monitor.deliver(async () => {throw Error('delivery failed');}), /delivery failed/);
   await open(202).deliver(send);
   assert.equal(messages.length, 1);
 
   const reopened = open(101);
+  await reopened.ring(call);
+  assert.equal(calls.length, 1);
   await reopened.deliver(send);
   assert.equal(messages[1], `${friends[1]} came online on Steam.`);
   statuses.set(friends[2], 1);
   statuses.set(friends[3], 1);
   await reopened.scan();
+  await reopened.ring(call);
   await reopened.deliver(send);
   assert.equal(messages.length, 2);
 
@@ -74,4 +88,15 @@ test('Steam monitor scopes alerts, batches summaries, and only reports observed 
   await reopened.scan();
   await reopened.deliver(send);
   assert.equal(messages.length, 3);
+  assert.equal(calls.length, 1);
+
+  statuses.set(friends[0], 0);
+  await reopened.scan();
+  statuses.set(friends[0], 1);
+  await reopened.scan();
+  await assert.rejects(reopened.ring(async () => {throw Error('call failed');}), /call failed/);
+  await reopened.ring(call);
+  assert.equal(calls.length, 1);
+  await reopened.deliver(send);
+  assert.match(messages.at(-1), /came online on Steam/);
 });

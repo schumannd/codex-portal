@@ -4,6 +4,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 const steamId = /^\d{17}$/;
 const summaryLimit = 100;
 const readyMessage = 'Steam friend alerts are active for adam_der_profi.';
+const callWindowMs = 120000;
 
 export function openSteamMonitor({store, account, recipient, key, fetchSteam = fetch}) {
   const {db, get, run, all} = store;
@@ -13,9 +14,13 @@ export function openSteamMonitor({store, account, recipient, key, fetchSteam = f
       PRIMARY KEY (account, recipient)
     );
     CREATE TABLE IF NOT EXISTS steam_friend_alerts (
-      id INTEGER PRIMARY KEY, account TEXT NOT NULL, recipient INTEGER NOT NULL, text TEXT NOT NULL
+      id INTEGER PRIMARY KEY, account TEXT NOT NULL, recipient INTEGER NOT NULL, text TEXT NOT NULL,
+      call_until INTEGER
     );
   `);
+  if (!all('PRAGMA table_info(steam_friend_alerts)').some(column => column.name === 'call_until')) {
+    db.exec('ALTER TABLE steam_friend_alerts ADD COLUMN call_until INTEGER');
+  }
 
   async function request(method, params, signal) {
     const url = new URL(`https://api.steampowered.com/ISteamUser/${method}/`);
@@ -56,7 +61,7 @@ export function openSteamMonitor({store, account, recipient, key, fetchSteam = f
       const row = get('SELECT statuses FROM steam_friend_state WHERE account=? AND recipient=?', account, recipient);
       const previous = JSON.parse(row?.statuses ?? '{}');
       const current = {};
-      const alerts = row ? [] : [readyMessage];
+      const alerts = row ? [] : [{text: readyMessage, callUntil: null}];
       for (const id of ids) {
         const player = players.get(id);
         const status = player?.personastate;
@@ -68,14 +73,19 @@ export function openSteamMonitor({store, account, recipient, key, fetchSteam = f
           const name = (typeof player.personaname === 'string' ? player.personaname : '')
             .replace(/\s+/g, ' ').trim().slice(0, 120) || id;
           const change = current[id] ? 'came online' : 'went offline';
-          alerts.push(`${name} ${change} on Steam.`);
+          alerts.push({
+            text: `${name} ${change} on Steam.`,
+            callUntil: current[id] ? Date.now() + callWindowMs : null
+          });
         }
       }
       run(`INSERT INTO steam_friend_state VALUES(?,?,?)
         ON CONFLICT(account,recipient) DO UPDATE SET statuses=excluded.statuses`,
       account, recipient, JSON.stringify(current));
-      for (const alert of alerts) run('INSERT INTO steam_friend_alerts(account,recipient,text) VALUES(?,?,?)',
-        account, recipient, alert);
+      for (const {text, callUntil} of alerts) {
+        run('INSERT INTO steam_friend_alerts(account,recipient,text,call_until) VALUES(?,?,?,?)',
+          account, recipient, text, callUntil);
+      }
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -92,10 +102,17 @@ export function openSteamMonitor({store, account, recipient, key, fetchSteam = f
       account, recipient, pending.at(-1).id);
   }
 
-  return {scan, deliver};
+  async function ring(call, signal) {
+    // Consume the batch before dialing. The provider may place the call even if the request times out.
+    const {changes} = run('UPDATE steam_friend_alerts SET call_until=NULL WHERE account=? AND recipient=? AND call_until>?',
+      account, recipient, Date.now());
+    if (changes) await call('A Steam friend came online. Check Telegram for details.', signal);
+  }
+
+  return {scan, deliver, ring};
 }
 
-export async function watchSteamFriends({store, recipient, send, signal}) {
+export async function watchSteamFriends({store, recipient, send, call, signal}) {
   const {TELEGRAM_STEAM_ID: account, TELEGRAM_STEAM_API_KEY: key} = process.env;
   if (!account && !key) return;
   if (!steamId.test(account) || !/^[a-f0-9]{32}$/i.test(key)) {
@@ -112,7 +129,11 @@ export async function watchSteamFriends({store, recipient, send, signal}) {
     } catch (error) {
       if (!signal.aborted) console.error(`Steam friend poll failed: ${error.message}`);
     }
-    if (!signal.aborted && Date.now() >= deliveryRetryAt) {
+    if (signal.aborted) break;
+    const callTask = call && monitor.ring(call, signal).catch(error => {
+      if (!signal.aborted) console.error(error.message);
+    });
+    if (Date.now() >= deliveryRetryAt) {
       try {
         await monitor.deliver(send);
       } catch (error) {
@@ -120,6 +141,7 @@ export async function watchSteamFriends({store, recipient, send, signal}) {
         if (!signal.aborted) console.error('Steam alert delivery failed; will retry');
       }
     }
+    await callTask;
     const delay = Math.max(0, randomInt(30000, 60001) - (performance.now() - started));
     await sleep(delay, undefined, {signal}).catch(() => {});
   }
